@@ -88,11 +88,14 @@ interface UserMailSubscription {
 }
 
 interface MailQueueStatus {
-  queueLength: number;
+  queueLength?: number;
+  pending?: number;
   isProcessing: boolean;
-  lastSentAt: string | null;
+  lastSentAt?: string | null;
+  lastProcessedAt?: string | null;
   totalSent: number;
   totalFailed: number;
+  lastError?: string | null;
 }
 
 const CUSTOMER_PRESETS = [
@@ -247,8 +250,8 @@ export default function SettingsPage() {
       if (res && res.users) {
         setMailUsers(res.users);
       }
-      if (res && res.queue) {
-        setMailQueue(res.queue);
+      if (res && (res.queue || res.queueStats)) {
+        setMailQueue(res.queue || res.queueStats);
       }
     } catch (err: unknown) {
       console.error('Failed to fetch mail subscriptions:', err);
@@ -309,7 +312,10 @@ export default function SettingsPage() {
   const handleBatchToggle = async (columnName: string, enable: boolean) => {
     setBatchUpdatingCol(columnName);
     try {
-      const res = await api.put(`/api/mail/subscriptions/batch/${columnName}`, { value: enable ? 1 : 0 });
+      const res = await api.put(`/api/mail/subscriptions/batch/${columnName}`, {
+        enable: enable ? 1 : 0,
+        value: enable ? 1 : 0,
+      });
       toast.success(res.message || `Updated all users for ${columnName.replace('mail_', '').replace('_', ' ')}`);
       fetchMailSubscriptions();
     } catch (err: any) {
@@ -327,7 +333,10 @@ export default function SettingsPage() {
     }
     setIsSendingTestMail(true);
     try {
-      const res = await api.post('/api/mail/send-test', { to: testMailRecipient.trim() });
+      const res = await api.post('/api/mail/send-test', {
+        to: testMailRecipient.trim(),
+        email: testMailRecipient.trim(),
+      });
       toast.success(res.message || 'Test email sent successfully via SMTP!');
       setShowTestMailModal(false);
       fetchMailSubscriptions();
@@ -1284,16 +1293,27 @@ export default function SettingsPage() {
                     Active
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 mt-3 text-xs bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+                <div className="grid grid-cols-3 gap-2 mt-3 text-xs bg-slate-950 p-3 rounded-xl border border-slate-800/80">
                   <div>
                     <span className="text-[10px] text-slate-500 uppercase block font-semibold">In Queue</span>
-                    <span className="text-base font-bold text-white font-mono">{mailQueue?.queueLength ?? 0}</span>
+                    <span className="text-base font-bold text-white font-mono">{mailQueue?.queueLength ?? mailQueue?.pending ?? 0}</span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-500 uppercase block font-semibold">Total Delivered</span>
+                    <span className="text-[10px] text-slate-500 uppercase block font-semibold">Delivered</span>
                     <span className="text-base font-bold text-teal-400 font-mono">{mailQueue?.totalSent ?? 0}</span>
                   </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 uppercase block font-semibold">Failed</span>
+                    <span className={`text-base font-bold font-mono ${(mailQueue?.totalFailed ?? 0) > 0 ? 'text-rose-400' : 'text-slate-400'}`}>
+                      {mailQueue?.totalFailed ?? 0}
+                    </span>
+                  </div>
                 </div>
+                {mailQueue?.lastError && (
+                  <p className="text-[11px] text-rose-400 mt-2 bg-rose-500/10 border border-rose-500/20 rounded-lg px-2.5 py-1.5 font-mono break-all">
+                    Last Error: {mailQueue.lastError}
+                  </p>
+                )}
                 <p className="text-[11px] text-slate-400 mt-2">
                   Scans are queued instantly so operators experience zero lag on barcodes.
                 </p>
