@@ -292,6 +292,27 @@ export default function PlansPage() {
     }
   };
 
+  const normalizeExcelDate = (raw: unknown, fallback: string): string => {
+    if (raw === null || raw === undefined || raw === '') return fallback;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      // Excel serial date (days since 1899-12-30)
+      const utcMs = Math.round((raw - 25569) * 86400 * 1000);
+      const d = new Date(utcMs);
+      if (!isNaN(d.getTime())) return d.toISOString().split('T')[0];
+    }
+    if (raw instanceof Date && !isNaN(raw.getTime())) {
+      return raw.toISOString().split('T')[0];
+    }
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    if (/^\d{4}\/\d{2}\/\d{2}$/.test(str)) return str.replace(/\//g, '-');
+    const dmy = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmy) {
+      return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    }
+    return fallback;
+  };
+
   // Handle Excel Import with Multi-Customer Detection
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -347,31 +368,13 @@ export default function PlansPage() {
             if (partVal && !isNaN(qtyVal) && qtyVal > 0) {
               let rowCustomer = custKey && row[custKey] ? String(row[custKey]).trim() : (importCustomerDefault || '');
               let rowVendor = vendorKey && row[vendorKey] ? String(row[vendorKey]).trim() : '';
-              const rowDate = dateKey && row[dateKey] ? String(row[dateKey]).trim() : (endDate || todayStr);
+              const rowDate = dateKey && row[dateKey] ? normalizeExcelDate(row[dateKey], endDate || todayStr) : (endDate || todayStr);
 
-              // Auto-fill vendor code from presets if customer is known
-              if (rowCustomer && !rowVendor) {
-                const lower = rowCustomer.toLowerCase();
-                const matchedPreset = CUSTOMER_PRESETS.find(
-                  (p) => p.name.toLowerCase() === lower
-                );
-                if (matchedPreset) {
-                  rowVendor = matchedPreset.code;
-                } else if (lower.includes('asl') && lower.includes('pnr')) {
-                  rowVendor = '7201012';
-                } else if (lower.includes('asl') && lower.includes('alw')) {
-                  rowVendor = '7205761';
-                } else if (lower.includes('asl') && lower.includes('alh')) {
-                  rowVendor = '7200868';
-                } else if (lower.includes('switch')) {
-                  rowVendor = '7207001';
-                } else if (lower.includes('tml') || lower.includes('tata')) {
-                  rowVendor = 'R64535';
-                } else if (lower.includes('iplt')) {
-                  rowVendor = '10830-6';
-                } else if (lower.includes('vecv') || lower.includes('vecb') || lower.includes('commercial vehicles')) {
-                  rowVendor = 'V113072';
-                }
+              // Auto-fill & normalize customer/vendor code from presets
+              if (rowCustomer || rowVendor) {
+                const norm = getNormalizedCustomer(rowCustomer, rowVendor);
+                if (norm.name) rowCustomer = norm.name;
+                if (norm.code) rowVendor = norm.code;
               }
 
               if (rowCustomer) {
