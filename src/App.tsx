@@ -9,6 +9,7 @@ import GatePassPage from './pages/GatePassPage';
 import UsersPage from './pages/UsersPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import SettingsPage from './pages/SettingsPage';
+import HistoricalImportPage from './pages/HistoricalImportPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -96,6 +97,14 @@ export default function App() {
           element={
             <RoleRoute roles={['admin']}>
               <SettingsPage />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="historical-import"
+          element={
+            <RoleRoute roles={['admin']}>
+              <HistoricalImportPage />
             </RoleRoute>
           }
         />
