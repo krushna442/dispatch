@@ -134,26 +134,59 @@ export default function AnalyticsPage() {
   const [usersData, setUsersData] = useState<UserStat[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Detailed Plans Audit Table State
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Global Analytics & Audit Filter State (Defaults to Current Month)
+  const nowObj = new Date();
+  const formatLocalYmd = (dt: Date) => {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+  const todayStr = formatLocalYmd(nowObj);
+  const monthStartStr = formatLocalYmd(new Date(nowObj.getFullYear(), nowObj.getMonth(), 1));
+  const currentMonthLabel = nowObj.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
   const [plansAudit, setPlansAudit] = useState<PlanAuditItem[]>([]);
   const [plansLoading, setPlansLoading] = useState(false);
   const [planSearch, setPlanSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [planCustomerFilter, setPlanCustomerFilter] = useState('all');
   const [planStatusFilter, setPlanStatusFilter] = useState('all');
-  const [planDatePreset, setPlanDatePreset] = useState<'all' | 'today' | '7days' | '30days' | 'custom'>('all');
-  const [planStartDate, setPlanStartDate] = useState('');
-  const [planEndDate, setPlanEndDate] = useState('');
+  const [planDatePreset, setPlanDatePreset] = useState<'thisMonth' | 'all' | 'today' | '7days' | '30days' | 'custom'>('thisMonth');
+  const [planStartDate, setPlanStartDate] = useState(monthStartStr);
+  const [planEndDate, setPlanEndDate] = useState(todayStr);
   const [planPage, setPlanPage] = useState(1);
-  const [planPageSize, setPlanPageSize] = useState(15);
+  const [planPageSize, setPlanPageSize] = useState(25);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(planSearch.trim()), 300);
+    return () => clearTimeout(t);
+  }, [planSearch]);
+
+  const buildFilterQueryString = (includeSearchParam = true) => {
+    const queryParams: string[] = [];
+    if (planStartDate) queryParams.push(`startDate=${encodeURIComponent(planStartDate)}`);
+    if (planEndDate) queryParams.push(`endDate=${encodeURIComponent(planEndDate)}`);
+    if (planCustomerFilter && planCustomerFilter !== 'all') {
+      queryParams.push(`customer_name=${encodeURIComponent(planCustomerFilter)}`);
+    }
+    if (planStatusFilter && planStatusFilter !== 'all') {
+      queryParams.push(`status=${encodeURIComponent(planStatusFilter)}`);
+    }
+    if (includeSearchParam && debouncedSearch) {
+      queryParams.push(`search=${encodeURIComponent(debouncedSearch)}`);
+    }
+    return queryParams.length > 0 ? `?${queryParams.join('&')}` : '';
+  };
 
   const loadAnalytics = async () => {
     setLoading(true);
     try {
+      const qs = buildFilterQueryString(true);
       const [sumRes, dailyRes, partsRes] = await Promise.all([
-        api.get('/api/analytics/summary').catch(() => null),
-        api.get('/api/analytics/daily').catch(() => []),
-        api.get('/api/analytics/parts').catch(() => []),
+        api.get(`/api/analytics/summary${qs}`).catch(() => null),
+        api.get(`/api/analytics/daily${qs}`).catch(() => []),
+        api.get(`/api/analytics/parts${qs}`).catch(() => []),
       ]);
 
       if (sumRes) setSummary(sumRes);
@@ -175,7 +208,7 @@ export default function AnalyticsPage() {
       }
 
       if (user?.role === 'admin' || user?.role === 'sales') {
-        const uRes = await api.get('/api/analytics/users').catch(() => []);
+        const uRes = await api.get(`/api/analytics/users${qs}`).catch(() => []);
         if (Array.isArray(uRes)) setUsersData(uRes);
       }
     } catch (err) {
@@ -188,18 +221,9 @@ export default function AnalyticsPage() {
   const loadPlansAudit = async () => {
     setPlansLoading(true);
     try {
-      let queryParams: string[] = [];
-      if (planStartDate) queryParams.push(`startDate=${encodeURIComponent(planStartDate)}`);
-      if (planEndDate) queryParams.push(`endDate=${encodeURIComponent(planEndDate)}`);
-      if (planCustomerFilter && planCustomerFilter !== 'all') {
-        queryParams.push(`customer_name=${encodeURIComponent(planCustomerFilter)}`);
-      }
-      if (planStatusFilter && planStatusFilter !== 'all') {
-        queryParams.push(`status=${encodeURIComponent(planStatusFilter)}`);
-      }
-
-      const queryString = queryParams.length > 0 ? `?${queryParams.join('&')}` : '';
-      const data = await api.get(`/api/analytics/plans${queryString}`).catch(() => []);
+      // Fetch all matching records for current date/customer/status (client text search remains instant)
+      const qs = buildFilterQueryString(false);
+      const data = await api.get(`/api/analytics/plans${qs}`).catch(() => []);
       if (Array.isArray(data)) {
         setPlansAudit(data);
       } else {
@@ -215,7 +239,7 @@ export default function AnalyticsPage() {
 
   useEffect(() => {
     loadAnalytics();
-  }, [user]);
+  }, [user, planStartDate, planEndDate, planCustomerFilter, planStatusFilter, debouncedSearch]);
 
   useEffect(() => {
     loadPlansAudit();
@@ -223,20 +247,23 @@ export default function AnalyticsPage() {
   }, [planStartDate, planEndDate, planCustomerFilter, planStatusFilter]);
 
   // Handle Preset Date Selection
-  const handleDatePresetChange = (preset: 'all' | 'today' | '7days' | '30days' | 'custom') => {
+  const handleDatePresetChange = (preset: 'thisMonth' | 'all' | 'today' | '7days' | '30days' | 'custom') => {
     setPlanDatePreset(preset);
-    if (preset === 'today') {
+    if (preset === 'thisMonth') {
+      setPlanStartDate(monthStartStr);
+      setPlanEndDate(todayStr);
+    } else if (preset === 'today') {
       setPlanStartDate(todayStr);
       setPlanEndDate(todayStr);
     } else if (preset === '7days') {
       const d = new Date();
       d.setDate(d.getDate() - 7);
-      setPlanStartDate(d.toISOString().split('T')[0]);
+      setPlanStartDate(formatLocalYmd(d));
       setPlanEndDate(todayStr);
     } else if (preset === '30days') {
       const d = new Date();
       d.setDate(d.getDate() - 30);
-      setPlanStartDate(d.toISOString().split('T')[0]);
+      setPlanStartDate(formatLocalYmd(d));
       setPlanEndDate(todayStr);
     } else if (preset === 'all') {
       setPlanStartDate('');
@@ -295,13 +322,14 @@ export default function AnalyticsPage() {
     });
   }, [plansAudit, planSearch]);
 
-  // Pagination slice
+  // Pagination slice (0 = Show All records)
   const paginatedPlans = useMemo(() => {
+    if (planPageSize === 0) return filteredPlans;
     const start = (planPage - 1) * planPageSize;
     return filteredPlans.slice(start, start + planPageSize);
   }, [filteredPlans, planPage, planPageSize]);
 
-  const totalPages = Math.ceil(filteredPlans.length / planPageSize) || 1;
+  const totalPages = planPageSize === 0 ? 1 : Math.ceil(filteredPlans.length / planPageSize) || 1;
 
   // Export Detailed Plans & Scanner Audit to Excel
   const exportPlansAuditToExcel = () => {
@@ -435,9 +463,17 @@ export default function AnalyticsPage() {
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-semibold bg-teal-500/10 text-teal-400 border border-teal-500/20">
               Operational Insights & Audits
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20">
+              {planDatePreset === 'thisMonth'
+                ? `${currentMonthLabel} (${planStartDate} → ${planEndDate})`
+                : planStartDate || planEndDate
+                ? `${planStartDate || 'Start'} → ${planEndDate || 'Now'}`
+                : 'All Time'}
+              {planCustomerFilter !== 'all' ? ` • ${planCustomerFilter}` : ''}
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
@@ -456,11 +492,155 @@ export default function AnalyticsPage() {
             loadAnalytics();
             loadPlansAudit();
           }}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs sm:text-sm font-medium transition-colors shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs sm:text-sm font-medium transition-colors shrink-0 cursor-pointer"
         >
           <RefreshCw className={`w-4 h-4 ${loading || plansLoading ? 'animate-spin text-teal-400' : ''}`} />
           Refresh All Metrics
         </button>
+      </div>
+
+      {/* Global Analytics Filter Bar (Applies to KPIs, Charts, Users & Plan Audit Table) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg flex flex-col md:flex-row flex-wrap items-stretch md:items-center gap-3">
+        {/* Search Input */}
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={planSearch}
+            onChange={(e) => {
+              setPlanSearch(e.target.value);
+              setPlanPage(1);
+            }}
+            placeholder="Search part #, customer, uploader, or scanner..."
+            className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-teal-500 placeholder-slate-500"
+          />
+          {planSearch && (
+            <button
+              onClick={() => setPlanSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Customer Filter */}
+        <div className="w-full sm:w-auto">
+          <select
+            value={planCustomerFilter}
+            onChange={(e) => setPlanCustomerFilter(e.target.value)}
+            className="w-full sm:w-auto px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer"
+          >
+            <option value="all">All Customers</option>
+            {uniqueCustomers.map((cust) => (
+              <option key={cust} value={cust}>
+                {cust}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Status Filter */}
+        <div className="w-full sm:w-auto">
+          <select
+            value={planStatusFilter}
+            onChange={(e) => setPlanStatusFilter(e.target.value)}
+            className="w-full sm:w-auto px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer"
+          >
+            <option value="all">All Status</option>
+            <option value="pending">Pending Plans</option>
+            <option value="completed">Completed Plans</option>
+          </select>
+        </div>
+
+        {/* Date Presets */}
+        <div className="flex flex-wrap items-center gap-1 bg-slate-800/80 p-1 rounded-xl border border-slate-700 text-xs">
+          <button
+            onClick={() => handleDatePresetChange('thisMonth')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+              planDatePreset === 'thisMonth'
+                ? 'bg-teal-500 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            This Month
+          </button>
+          <button
+            onClick={() => handleDatePresetChange('today')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+              planDatePreset === 'today'
+                ? 'bg-teal-500 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Today
+          </button>
+          <button
+            onClick={() => handleDatePresetChange('7days')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+              planDatePreset === '7days'
+                ? 'bg-teal-500 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            7 Days
+          </button>
+          <button
+            onClick={() => handleDatePresetChange('30days')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+              planDatePreset === '30days'
+                ? 'bg-teal-500 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            30 Days
+          </button>
+          <button
+            onClick={() => handleDatePresetChange('all')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+              planDatePreset === 'all'
+                ? 'bg-teal-500 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            All Time
+          </button>
+          <button
+            onClick={() => handleDatePresetChange('custom')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+              planDatePreset === 'custom'
+                ? 'bg-teal-500 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Custom
+          </button>
+        </div>
+
+        {/* Custom Date Inputs */}
+        {planDatePreset === 'custom' && (
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              <input
+                type="date"
+                value={planStartDate}
+                onChange={(e) => setPlanStartDate(e.target.value)}
+                className="bg-transparent border-0 text-slate-200 text-xs focus:outline-none"
+              />
+            </div>
+            <span className="text-slate-500 text-xs">to</span>
+            <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              <input
+                type="date"
+                value={planEndDate}
+                onChange={(e) => setPlanEndDate(e.target.value)}
+                className="bg-transparent border-0 text-slate-200 text-xs focus:outline-none"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Summary KPI Cards */}
@@ -530,9 +710,9 @@ export default function AnalyticsPage() {
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-teal-400" />
-                Daily Scan Activity (30 Days)
+                Daily Scan Activity ({planDatePreset === 'thisMonth' ? currentMonthLabel : planStartDate || planEndDate ? `${planStartDate || 'Start'} to ${planEndDate || 'Now'}` : 'Last 30 Days'})
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">Scanned barcodes per day</p>
+              <p className="text-xs text-slate-400 mt-0.5">Scanned barcodes per day for active filter</p>
             </div>
           </div>
 
@@ -866,7 +1046,7 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        {/* Filter Toolbar */}
+        {/* Filter Toolbar (Mirrors global filters for quick adjustment at table level) */}
         <div className="p-4 bg-slate-950/40 border-b border-slate-800/80 flex flex-col md:flex-row flex-wrap items-stretch md:items-center gap-3">
           {/* Search Input */}
           <div className="relative flex-1 min-w-[220px]">
@@ -921,16 +1101,16 @@ export default function AnalyticsPage() {
           </div>
 
           {/* Date Presets */}
-          <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-xl border border-slate-700 text-xs">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-800/80 p-1 rounded-xl border border-slate-700 text-xs">
             <button
-              onClick={() => handleDatePresetChange('all')}
+              onClick={() => handleDatePresetChange('thisMonth')}
               className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                planDatePreset === 'all'
+                planDatePreset === 'thisMonth'
                   ? 'bg-teal-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              All Time
+              This Month
             </button>
             <button
               onClick={() => handleDatePresetChange('today')}
@@ -961,6 +1141,16 @@ export default function AnalyticsPage() {
               }`}
             >
               30 Days
+            </button>
+            <button
+              onClick={() => handleDatePresetChange('all')}
+              className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                planDatePreset === 'all'
+                  ? 'bg-teal-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              All Time
             </button>
             <button
               onClick={() => handleDatePresetChange('custom')}
@@ -1034,7 +1224,7 @@ export default function AnalyticsPage() {
                 </tr>
               ) : (
                 paginatedPlans.map((p, idx) => {
-                  const globalIdx = (planPage - 1) * planPageSize + idx + 1;
+                  const globalIdx = (planPageSize === 0 ? 0 : (planPage - 1) * planPageSize) + idx + 1;
                   const isCompleted = p.status === 'completed' || p.balance_quantity === 0;
 
                   return (
@@ -1180,8 +1370,8 @@ export default function AnalyticsPage() {
         <div className="p-4 border-t border-slate-800 bg-slate-950/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
           <div className="flex items-center gap-2">
             <span>
-              Showing {filteredPlans.length > 0 ? (planPage - 1) * planPageSize + 1 : 0} to{' '}
-              {Math.min(planPage * planPageSize, filteredPlans.length)} of{' '}
+              Showing {filteredPlans.length > 0 ? (planPageSize === 0 ? 1 : (planPage - 1) * planPageSize + 1) : 0} to{' '}
+              {planPageSize === 0 ? filteredPlans.length : Math.min(planPage * planPageSize, filteredPlans.length)} of{' '}
               <strong className="text-white">{filteredPlans.length}</strong> total plans
             </span>
             <span className="text-slate-600">|</span>
@@ -1200,6 +1390,8 @@ export default function AnalyticsPage() {
                 <option value={25}>25</option>
                 <option value={50}>50</option>
                 <option value={100}>100</option>
+                <option value={500}>500</option>
+                <option value={0}>All ({filteredPlans.length})</option>
               </select>
             </div>
           </div>

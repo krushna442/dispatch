@@ -1,5 +1,6 @@
-export const BASE = "https://rsblko.in";
+// export const BASE = "https://rsblko.in";
 // export const BASE = import.meta.env.VITE_API_URL || 'https://dispatch-server-wcdx.onrender.com';
+export const BASE = "http://localhost:5555";
 
 async function handleResponse(res: Response) {
   const data = await res.json();
